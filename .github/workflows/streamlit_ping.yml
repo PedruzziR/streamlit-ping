@@ -13,32 +13,86 @@
 # Variável opcional (Settings > Secrets and variables > Actions > Variables):
 #   PING_APP_URL          → URL deste próprio app após deploy no Streamlit Community Cloud
 
+#
+# Por que um loop: o GitHub atrasa e descarta execuções agendadas (na prática
+# ~4 por dia, não 96). Por isso cada execução pinga a cada 15 min por ~5h30 e,
+# ao terminar, dispara a próxima (workflow_dispatch com chain=true). O cron
+# fica só como rede de segurança caso a corrente se quebre: se já houver um
+# loop rodando, a execução agendada sai na hora, com sucesso.
+
 name: Streamlit App Ping
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # a cada 15 minutos
+    - cron: "*/15 * * * *"   # rede de segurança
   workflow_dispatch:
+    inputs:
+      chain:
+        description: "Uso interno: disparada pelo loop anterior"
+        type: boolean
+        default: false
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 15       # 19 apps × 15s = ~5 min + margem
+    timeout-minutes: 350      # limite do GitHub é 360
+    permissions:
+      contents: read
+      actions: write          # listar execuções e disparar a próxima
 
     steps:
+      - name: Já existe um loop rodando?
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ inputs.chain }}" = "true" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          outros=$(gh run list --workflow streamlit_ping.yml --status in_progress \
+                   --json databaseId --jq "map(select(.databaseId != ${GITHUB_RUN_ID})) | length")
+          if [ "$outros" -gt 0 ]; then
+            echo "Loop já ativo — nada a fazer."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v5
+        if: steps.guard.outputs.skip != 'true'
 
       - uses: actions/setup-python@v6
+        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: "3.11"
           cache: pip
 
       - name: Install dependencies
+        if: steps.guard.outputs.skip != 'true'
         run: pip install selenium aiohttp streamlit
 
-      - name: Run ping
+      - name: Ping a cada 15 min (~5h30)
+        if: steps.guard.outputs.skip != 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           PING_APP_URL: ${{ vars.PING_APP_URL }}
-        run: python streamlit_ping.py
+        run: |
+          fim=$(( $(date +%s) + 330*60 ))
+          while [ "$(date +%s)" -lt "$fim" ]; do
+            inicio=$(date +%s)
+            timeout 14m python streamlit_ping.py || echo "::warning::rodada falhou (exit $?)"
+            espera=$(( 15*60 - ($(date +%s) - inicio) ))
+            restante=$(( fim - $(date +%s) ))
+            [ "$restante" -le "$espera" ] && break
+            [ "$espera" -gt 0 ] && sleep "$espera"
+          done
+
+      - name: Dispara o próximo loop
+        # !cancelled(): cancelar a execução pela interface interrompe a corrente.
+        if: ${{ !cancelled() && steps.guard.outputs.skip != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run streamlit_ping.yml --ref "${GITHUB_REF_NAME}" -f chain=true

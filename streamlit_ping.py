@@ -42,7 +42,8 @@ STREAMLIT_APPS = [
 # URL deste próprio app após deploy — preencher em Settings > Variables > PING_APP_URL
 PING_APP_URL = os.environ.get("PING_APP_URL", "")
 
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
+# Normaliza: tolera barra final ou "/rest/v1" colado no secret (causa PGRST125).
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/").removesuffix("/rest/v1")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_KEY", "")
 LOG_TABLE = "streamlit_ping_log"
 # ==================================================
