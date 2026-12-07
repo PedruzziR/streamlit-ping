@@ -1,10 +1,7 @@
-import asyncio
-import json
 import os
 import time
 from datetime import datetime, timezone
 
-import aiohttp
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
@@ -41,11 +38,6 @@ STREAMLIT_APPS = [
 
 # URL deste próprio app após deploy — preencher em Settings > Variables > PING_APP_URL
 PING_APP_URL = os.environ.get("PING_APP_URL", "")
-
-# Normaliza: tolera barra final ou "/rest/v1" colado no secret (causa PGRST125).
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/").removesuffix("/rest/v1")
-SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_KEY", "")
-LOG_TABLE = "streamlit_ping_log"
 # ==================================================
 
 
@@ -109,40 +101,6 @@ def run_bot() -> list[dict]:
     return results
 
 
-async def log_to_supabase(results: list[dict]) -> None:
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        print("[supabase] Credentials not configured — skipping log.")
-        return
-
-    payload = {
-        "pinged_at": datetime.now(timezone.utc).isoformat(),
-        "total_apps": len(results),
-        "ok_count": sum(1 for r in results if r["ok"]),
-        "sleeping_count": sum(1 for r in results if r.get("sleeping")),
-        "error_count": sum(1 for r in results if r.get("error")),
-        "details": json.dumps(results),
-    }
-    headers = {
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
-        "Content-Type": "application/json",
-        "Prefer": "return=minimal",
-    }
-    timeout = aiohttp.ClientTimeout(total=10)
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            f"{SUPABASE_URL}/rest/v1/{LOG_TABLE}",
-            json=payload,
-            headers=headers,
-            timeout=timeout,
-        ) as resp:
-            if resp.status not in (200, 201):
-                body = await resp.text()
-                print(f"[supabase] Log failed: HTTP {resp.status} — {body}")
-            else:
-                print("[supabase] Log saved.")
-
-
 def main() -> None:
     all_urls = STREAMLIT_APPS + ([PING_APP_URL] if PING_APP_URL else [])
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -154,8 +112,6 @@ def main() -> None:
     sleeping = sum(1 for r in results if r.get("sleeping"))
     errors = sum(1 for r in results if r.get("error"))
     print(f"\n  Total: {len(results)}  |  OK: {ok}  |  Dormindo: {sleeping}  |  Erros: {errors}\n")
-
-    asyncio.run(log_to_supabase(results))
 
 
 # ─── Detecta se está rodando dentro do Streamlit Community Cloud ─────────────

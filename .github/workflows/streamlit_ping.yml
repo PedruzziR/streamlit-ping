@@ -6,10 +6,6 @@
 # │ Gatilhos permitidos: schedule, workflow_dispatch, push. Ver SECURITY.md.  │
 # └──────────────────────────────────────────────────────────────────────────┘
 #
-# Secrets necessários (Settings > Secrets and variables > Actions):
-#   SUPABASE_URL          → URL do projeto Supabase
-#   SUPABASE_SERVICE_KEY  → service_role key do Supabase
-#
 # Variável opcional (Settings > Secrets and variables > Actions > Variables):
 #   PING_APP_URL          → URL deste próprio app após deploy no Streamlit Community Cloud
 
@@ -70,13 +66,11 @@ jobs:
 
       - name: Install dependencies
         if: steps.guard.outputs.skip != 'true'
-        run: pip install selenium aiohttp streamlit
+        run: pip install selenium streamlit
 
       - name: Ping a cada 15 min (~5h30)
         if: steps.guard.outputs.skip != 'true'
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           PING_APP_URL: ${{ vars.PING_APP_URL }}
         run: |
           fim=$(( $(date +%s) + 330*60 ))
